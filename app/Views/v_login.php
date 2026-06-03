@@ -2,23 +2,22 @@
 <?= $this->section('content') ?>
 
 <?php
-
 $username = [
     'name' => 'username',
     'id' => 'username',
     'class' => 'form-control',
-    'required' => true,
-    'minlength' => 6
+    'required' => 'required',
+    'minlength' => '6'
 ];
 
 $password = [
     'name' => 'password',
     'id' => 'password',
     'class' => 'form-control',
-    'required' => true,
-    'minlength' => 7
+    'required' => 'required',
+    'minlength' => '7',
+    'inputmode' => 'numeric'
 ];
-
 ?>
 <section class="section register min-vh-100 d-flex flex-column align-items-center justify-content-center py-4">
         <div class="container">
