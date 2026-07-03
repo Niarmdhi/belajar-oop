@@ -15,7 +15,7 @@ class TransaksiController extends BaseController
     protected $transactionDetailModel;
     public function __construct()
     {
-        helper(['number', 'form']);
+        helper(['number', 'form', 'transaksi']);
         $this->cart = service('cart');
         $this->transactionModel = new TransactionModel();
         $this->transactionDetailModel = new TransactionDetailModel(); 
@@ -170,41 +170,56 @@ class TransaksiController extends BaseController
         return $this->response->setJSON($results);
     }
 
-    public function buy()
+    public function buy() 
     { 
         $cartItems = $this->cart->contents();
-    
         if (empty($cartItems)) {
             return redirect()->back();
         }
-    
+        
+        // 1. Hitung Subtotal Harga Barang
+        $subtotal_barang = 0;
+        foreach ($cartItems as $item) {
+            $subtotal_barang += $item['qty'] * $item['price'];
+        }
+        
+        // 2. Ambil data dari form
+        $ongkir       = (int) $this->request->getPost('ongkir');
+        $kupon_code   = $this->request->getPost('kupon_code');
+        
+        // 3. Gunakan helper (asumsi helper sudah ter-load di construct)
+        $ppn          = hitung_ppn($subtotal_barang);
+        $biaya_admin  = hitung_biaya_admin($subtotal_barang);
+        $diskon_kupon = hitung_diskon_kupon($subtotal_barang, $kupon_code);
+        
+        // 4. Hitung Grand Total
+        $grand_total  = ($subtotal_barang - $diskon_kupon + $ppn + $biaya_admin) + $ongkir;
+        
         $db = \Config\Database::connect();
         $db->transStart(); 
-    
-        $subtotal = 0;
-        foreach ($cartItems as $item) {
-            $subtotal += $item['qty'] * $item['price'];
-        }
-    
-        $ongkir = (int) $this->request->getPost('ongkir');
-    
+        
+        // 5. Data transaksi dengan field baru
         $transaction = [
-            'username'    => $this->request->getPost('username'),
-            'alamat'      => $this->request->getPost('alamat'),
-            'ongkir'      => $ongkir,
-            'total_harga' => $subtotal + $ongkir,
-            'status'      => 0, 
+            'username'     => $this->request->getPost('username'),
+            'alamat'       => $this->request->getPost('alamat'),
+            'ongkir'       => $ongkir,
+            'total_harga'  => $grand_total,
+            'ppn'          => $ppn,
+            'biaya_admin'  => $biaya_admin,
+            'kupon_code'   => $kupon_code,
+            'diskon_kupon' => $diskon_kupon,
+            'status'       => 0, 
         ];
-    
-        // insert transaction
+        
+        // 6. Insert Transaksi
         if (!$this->transactionModel->insert($transaction)) {
             $db->transRollback();
             return redirect()->back()->with('error', 'Gagal membuat transaksi');
         }
-    
+        
         $transactionId = $this->transactionModel->getInsertID();
-    
-        // insert transaction detail
+        
+        // 7. Insert Detail
         foreach ($cartItems as $item) {
             $this->transactionDetailModel->insert([
                 'transaction_id' => $transactionId,
@@ -214,34 +229,30 @@ class TransaksiController extends BaseController
                 'subtotal_harga' => $item['qty'] * $item['price'] 
             ]);
         }
-    
+        
         $db->transComplete();
-    
+        
         if (!$db->transStatus()) {
             return redirect()->back()->with('error', 'Gagal membuat transaksi');
         }
-    
-    		//hapus session keranjang belanja 
+        
         $this->cart->destroy();
         return redirect()->to(base_url());
     }
 
+    public function history()
+    {
+        $username = session()->get('username'); 
+        $transactions = $this->transactionModel->where('username', $username)->findAll();
+        $transactionIds = array_column($transactions, 'id');
+        $products = $this->transactionDetailModel->getProductsByTransactionIds($transactionIds);
 
-public function history()
-{
-    $username = session()->get('username'); 
- 
-    $transactions = $this->transactionModel->where('username', $username)->findAll();
-    $transactionIds = array_column($transactions, 'id');
+        $data = [
+            'username'     => $username,
+            'transactions' => $transactions,
+            'products'     => $products
+        ]; 
 
-    $products = $this->transactionDetailModel->getProductsByTransactionIds($transactionIds);
-
-    $data = [
-        'username'      => $username,
-        'transactions'  => $transactions,
-        'products'      => $products
-    ]; 
-
-    return view('v_history', $data);
-}
+        return view('v_history', $data);
+    }
 }
